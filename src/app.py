@@ -9,7 +9,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import RedirectResponse
 import os
+import json
 from pathlib import Path
+from fastapi import Body
+from pydantic import BaseModel
 
 app = FastAPI(title="Mergington High School API",
               description="API for viewing and signing up for extracurricular activities")
@@ -18,6 +21,53 @@ app = FastAPI(title="Mergington High School API",
 current_dir = Path(__file__).parent
 app.mount("/static", StaticFiles(directory=os.path.join(Path(__file__).parent,
           "static")), name="static")
+
+
+class AdminCredentials(BaseModel):
+    username: str
+    password: str
+
+
+class AdminCredentialsOptional(BaseModel):
+    username: str | None = None
+    password: str | None = None
+
+
+teachers_path = Path(__file__).parent / "teachers.json"
+
+
+def is_authenticated(username: str | None, password: str | None) -> bool:
+    if not username or not password:
+        return False
+
+    with teachers_path.open("r", encoding="utf-8") as teacher_file:
+        teachers = json.load(teacher_file)
+
+    if isinstance(teachers, dict) and "teachers" in teachers:
+        teachers = teachers["teachers"]
+
+    if isinstance(teachers, list):
+        return any(
+            teacher.get("username") == username
+            and teacher.get("password") == password
+            for teacher in teachers
+        )
+
+    if isinstance(teachers, dict):
+        teacher = teachers.get(username)
+        if isinstance(teacher, dict):
+            return teacher.get("password") == password
+        return teacher == password
+
+    return False
+
+
+def require_admin(username: str | None, password: str | None) -> None:
+    if not is_authenticated(username, password):
+        raise HTTPException(
+            status_code=401,
+            detail="Administrator authentication required"
+        )
 
 # In-memory activity database
 activities = {
@@ -88,9 +138,36 @@ def get_activities():
     return activities
 
 
+@app.post("/login")
+def login(
+    username: str | None = None,
+    password: str | None = None,
+    credentials: AdminCredentialsOptional | None = None
+):
+    """Authenticate a teacher using the local teacher credential file."""
+    if credentials:
+        username = credentials.username or username
+        password = credentials.password or password
+
+    require_admin(username, password)
+    return {"message": "Login successful", "username": username}
+
+
 @app.post("/activities/{activity_name}/signup")
-def signup_for_activity(activity_name: str, email: str):
+def signup_for_activity(
+    activity_name: str,
+    email: str,
+    username: str | None = None,
+    password: str | None = None,
+    credentials: AdminCredentialsOptional | None = None
+):
     """Sign up a student for an activity"""
+    if credentials:
+        username = credentials.username or username
+        password = credentials.password or password
+
+    require_admin(username, password)
+
     # Validate activity exists
     if activity_name not in activities:
         raise HTTPException(status_code=404, detail="Activity not found")
@@ -105,13 +182,31 @@ def signup_for_activity(activity_name: str, email: str):
             detail="Student is already signed up"
         )
 
+    if len(activity["participants"]) >= activity["max_participants"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Activity is full"
+        )
+
     # Add student
     activity["participants"].append(email)
     return {"message": f"Signed up {email} for {activity_name}"}
 
 
 @app.delete("/activities/{activity_name}/unregister")
-def unregister_from_activity(activity_name: str, email: str):
+def unregister_from_activity(
+    activity_name: str,
+    email: str,
+    username: str | None = None,
+    password: str | None = None,
+    credentials: AdminCredentialsOptional | None = None
+):
+    if credentials:
+        username = credentials.username or username
+        password = credentials.password or password
+
+    require_admin(username, password)
+
     """Unregister a student from an activity"""
     # Validate activity exists
     if activity_name not in activities:
