@@ -3,6 +3,81 @@ document.addEventListener("DOMContentLoaded", () => {
   const activitySelect = document.getElementById("activity");
   const signupForm = document.getElementById("signup-form");
   const messageDiv = document.getElementById("message");
+  const loginModal = document.getElementById("login-modal");
+  const loginForm = document.getElementById("login-form");
+  const loginMessage = document.getElementById("login-message");
+  const logoutButton = document.getElementById("logout-button");
+  const signupContainer = document.getElementById("signup-container");
+
+  let adminCredentials = null;
+
+  function getCredentials() {
+    if (!adminCredentials) return "";
+
+    return `&username=${encodeURIComponent(
+      adminCredentials.username
+    )}&password=${encodeURIComponent(adminCredentials.password)}`;
+  }
+
+  function setAdminMode(isAdmin) {
+    signupContainer.classList.toggle("hidden", !isAdmin);
+    document.querySelectorAll(".delete-btn").forEach((button) => {
+      button.classList.toggle("hidden", !isAdmin);
+    });
+
+    const userIcon = document.getElementById("user-icon");
+    userIcon.classList.toggle("logged-in", isAdmin);
+    userIcon.title = isAdmin ? "Logged in as teacher" : "Teacher login";
+  }
+
+  function showLoginModal() {
+    loginModal.classList.remove("hidden");
+    loginForm.classList.toggle("hidden", Boolean(adminCredentials));
+    logoutButton.classList.toggle("hidden", !adminCredentials);
+  }
+
+  document.getElementById("user-icon").addEventListener("click", showLoginModal);
+
+  document.getElementById("login-modal-close").addEventListener("click", () => {
+    loginModal.classList.add("hidden");
+  });
+
+  loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const username = document.getElementById("username").value;
+    const password = document.getElementById("password").value;
+
+    try {
+      const response = await fetch("/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const result = await response.json();
+
+      if (response.ok) {
+        adminCredentials = { username, password };
+        setAdminMode(true);
+        loginModal.classList.add("hidden");
+        loginForm.reset();
+        fetchActivities();
+      } else {
+        loginMessage.textContent = result.detail || "Login failed";
+        loginMessage.className = "error";
+        loginMessage.classList.remove("hidden");
+      }
+    } catch (error) {
+      loginMessage.textContent = "Unable to contact the server.";
+      loginMessage.className = "error";
+      loginMessage.classList.remove("hidden");
+    }
+  });
+
+  logoutButton.addEventListener("click", () => {
+    adminCredentials = null;
+    setAdminMode(false);
+    loginModal.classList.add("hidden");
+  });
 
   // Function to fetch activities from API
   async function fetchActivities() {
@@ -30,7 +105,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 ${details.participants
                   .map(
                     (email) =>
-                      `<li><span class="participant-email">${email}</span><button class="delete-btn" data-activity="${name}" data-email="${email}">❌</button></li>`
+                      `<li><span class="participant-email">${email}</span><button class="delete-btn ${adminCredentials ? "" : "hidden"}" data-activity="${name}" data-email="${email}">❌</button></li>`
                   )
                   .join("")}
               </ul>
@@ -77,7 +152,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const response = await fetch(
         `/activities/${encodeURIComponent(
           activity
-        )}/unregister?email=${encodeURIComponent(email)}`,
+        )}/unregister?email=${encodeURIComponent(email)}${getCredentials()}`,
         {
           method: "DELETE",
         }
@@ -121,7 +196,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const response = await fetch(
         `/activities/${encodeURIComponent(
           activity
-        )}/signup?email=${encodeURIComponent(email)}`,
+        )}/signup?email=${encodeURIComponent(email)}${getCredentials()}`,
         {
           method: "POST",
         }
